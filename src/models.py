@@ -11,11 +11,14 @@ function and register it (see HANDOFF_1.md for an example).
 from dataclasses import dataclass
 from typing import Callable
 
+import numpy as np
+import pandas as pd
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer
 
-from src.data import FEATURES_STATS, RANDOM_STATE, build_preprocessor
+from src.data import FEATURES_PICK, FEATURES_STATS, RANDOM_STATE, build_preprocessor
 
 
 @dataclass(frozen=True)
@@ -44,3 +47,52 @@ MODELS: dict[str, ModelSpec] = {
     "majority": ModelSpec(make_majority, list(FEATURES_STATS)),
     "pick_only": ModelSpec(make_pick_only, ["pick"]),
 }
+
+
+# Frozen 2026-12-11 by scripts/tune_logreg.py: the smallest C in np.logspace(-3, 2, 11)
+# whose pooled out-of-fold AUC is within 0.005 of the best (results/tables/logreg_C_search.csv).
+C_LOGREG_STATS = 1e-3
+C_LOGREG_STATS_PICK = 10 ** -0.5  # 0.3162
+
+
+def make_logreg(features, C: float = 1.0) -> Pipeline:
+    """Scaled shared preprocessor followed by L2 logistic regression."""
+    return Pipeline([
+        ("prep", build_preprocessor(features, scale=True)),
+        ("clf", LogisticRegression(C=C, solver="lbfgs", max_iter=5000,
+                                   random_state=RANDOM_STATE)),
+    ])
+
+
+def make_logreg_stats(C: float = C_LOGREG_STATS) -> Pipeline:
+    """L2 logistic regression on FEATURES_STATS (no draft position)."""
+    return make_logreg(FEATURES_STATS, C)
+
+
+def make_logreg_stats_pick(C: float = C_LOGREG_STATS_PICK) -> Pipeline:
+    """L2 logistic regression on FEATURES_PICK (college stats plus pick)."""
+    return make_logreg(FEATURES_PICK, C)
+
+
+def _log_pick(X: pd.DataFrame) -> pd.DataFrame:
+    X = X.copy()
+    X["pick"] = np.log(X["pick"].astype(float))
+    return X
+
+
+def make_logreg_log_pick(features, C: float = 1.0) -> Pipeline:
+    """Like make_logreg, but replaces `pick` with log(pick) before preprocessing.
+
+    Used for the log(pick) feature experiment; the input columns are unchanged, so
+    `features` can still be FEATURES_PICK.
+    """
+    return Pipeline([
+        ("log_pick", FunctionTransformer(_log_pick)),
+        ("prep", build_preprocessor(features, scale=True)),
+        ("clf", LogisticRegression(C=C, solver="lbfgs", max_iter=5000,
+                                   random_state=RANDOM_STATE)),
+    ])
+
+
+MODELS["logreg_stats"] = ModelSpec(make_logreg_stats, list(FEATURES_STATS))
+MODELS["logreg_stats_pick"] = ModelSpec(make_logreg_stats_pick, list(FEATURES_PICK))
