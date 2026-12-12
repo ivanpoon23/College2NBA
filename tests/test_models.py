@@ -43,6 +43,45 @@ def test_log_pick_changes_only_pick():
     assert df["pick"].min() >= 1  # input untouched, log defined
 
 
+def test_gbm_models_registered_with_frozen_settings():
+    assert models.MODELS["gbm_stats"].features == list(FEATURES_STATS)
+    assert models.MODELS["gbm_stats_pick"].features == list(FEATURES_PICK)
+    assert "pick" not in models.MODELS["gbm_stats"].features
+    pairs = (("gbm_stats", models.GBM_PARAMS_STATS),
+             ("gbm_stats_pick", models.GBM_PARAMS_STATS_PICK))
+    for name, frozen in pairs:
+        params = models.MODELS[name].make_pipeline().named_steps["clf"].get_params()
+        for key in frozen:
+            assert params[key] == frozen[key], (name, key)
+        assert params["subsample"] == 0.8
+        assert params["colsample_bytree"] == 0.8
+        assert params["random_state"] == 441
+        assert params["eval_metric"] == "logloss"
+        # Each frozen value is a point of the searched grid.
+        assert frozen["max_depth"] in (2, 3, 4)
+        assert frozen["n_estimators"] in (100, 300)
+        assert frozen["learning_rate"] in (0.03, 0.1)
+        assert frozen["min_child_weight"] in (1, 5)
+
+
+def test_gbm_preprocessor_is_unscaled():
+    pipe = models.MODELS["gbm_stats"].make_pipeline()
+    assert pipe.named_steps["prep"].transformers[0][1].steps[-1][0] == "impute"
+
+
+def test_gbm_pipelines_fit_and_predict_deterministically():
+    df = load_train()
+    for name in ("gbm_stats", "gbm_stats_pick"):
+        spec = models.MODELS[name]
+        p1 = spec.make_pipeline().fit(df[spec.features], df[TARGET]).predict_proba(
+            df[spec.features])[:, 1]
+        p2 = spec.make_pipeline().fit(df[spec.features], df[TARGET]).predict_proba(
+            df[spec.features])[:, 1]
+        assert p1.shape == (len(df),)
+        assert np.all((p1 > 0) & (p1 < 1))
+        assert np.array_equal(p1, p2)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

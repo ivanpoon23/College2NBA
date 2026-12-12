@@ -17,6 +17,7 @@ from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
+from xgboost import XGBClassifier
 
 from src.data import FEATURES_PICK, FEATURES_STATS, RANDOM_STATE, build_preprocessor
 
@@ -96,3 +97,56 @@ def make_logreg_log_pick(features, C: float = 1.0) -> Pipeline:
 
 MODELS["logreg_stats"] = ModelSpec(make_logreg_stats, list(FEATURES_STATS))
 MODELS["logreg_stats_pick"] = ModelSpec(make_logreg_stats_pick, list(FEATURES_PICK))
+
+
+# ---------------------------------------------------------------- gradient boosting (Task 3)
+# Fixed for every GBM setting (not tuned).
+GBM_FIXED = {"subsample": 0.8, "colsample_bytree": 0.8}
+
+# Frozen 2026-12-12 by scripts/tune_gbm.py: of the 24-setting grid, the shallowest, then
+# smallest, setting whose pooled out-of-fold AUC is within 0.005 of the best
+# (results/tables/gbm_grid_search.csv).
+#   gbm_stats:      AUC 0.6774; the best was 0.6790 at max_depth=4, n_estimators=100.
+#   gbm_stats_pick: AUC 0.7970; this is also the best setting.
+GBM_PARAMS_STATS = {"max_depth": 3, "n_estimators": 300, "learning_rate": 0.1,
+                    "min_child_weight": 1}
+GBM_PARAMS_STATS_PICK = {"max_depth": 2, "n_estimators": 100, "learning_rate": 0.03,
+                         "min_child_weight": 1}
+
+
+def make_gbm(features, max_depth: int = 3, n_estimators: int = 100,
+             learning_rate: float = 0.1, min_child_weight: float = 1) -> Pipeline:
+    """Unscaled shared preprocessor followed by an XGBoost classifier.
+
+    subsample and colsample_bytree are fixed at 0.8 (GBM_FIXED). n_jobs=1 keeps
+    the fits identical from machine to machine.
+    """
+    clf = XGBClassifier(
+        max_depth=max_depth,
+        n_estimators=n_estimators,
+        learning_rate=learning_rate,
+        min_child_weight=min_child_weight,
+        subsample=GBM_FIXED["subsample"],
+        colsample_bytree=GBM_FIXED["colsample_bytree"],
+        eval_metric="logloss",
+        random_state=RANDOM_STATE,
+        n_jobs=1,
+    )
+    return Pipeline([
+        ("prep", build_preprocessor(features, scale=False)),
+        ("clf", clf),
+    ])
+
+
+def make_gbm_stats() -> Pipeline:
+    """Gradient-boosted trees on FEATURES_STATS (no draft position), frozen settings."""
+    return make_gbm(FEATURES_STATS, **GBM_PARAMS_STATS)
+
+
+def make_gbm_stats_pick() -> Pipeline:
+    """Gradient-boosted trees on FEATURES_PICK (college stats plus pick), frozen settings."""
+    return make_gbm(FEATURES_PICK, **GBM_PARAMS_STATS_PICK)
+
+
+MODELS["gbm_stats"] = ModelSpec(make_gbm_stats, list(FEATURES_STATS))
+MODELS["gbm_stats_pick"] = ModelSpec(make_gbm_stats_pick, list(FEATURES_PICK))
