@@ -209,3 +209,39 @@ def compare_models(pred_files: dict, baseline: str, threshold: float = 0.5,
                 row.update(delong_p=dp, mcnemar_b=b, mcnemar_c=c, mcnemar_p=mp)
             rows.append(row)
     return pd.DataFrame(rows)
+
+
+def paired_tests(pred_files: dict, pairs, threshold: float = 0.5) -> pd.DataFrame:
+    """DeLong and McNemar tests for chosen pairs of models, overall and by round.
+
+    pred_files: {model_name: path to a prediction CSV (or a DataFrame)}.
+    pairs: list of (model, reference) names, both keys of pred_files.
+    Returns one row per (model, reference, subset) with columns model, reference,
+    subset, n, auc_model, auc_reference, delong_z, delong_p, mcnemar_b, mcnemar_c,
+    mcnemar_p. b counts rows the model gets right and the reference gets wrong.
+    Added in Task 3 (compare_models tests every model against one baseline only).
+    """
+    rows = []
+    for name, reference in pairs:
+        ref = _load_preds(pred_files[reference]).set_index(ID_COL)
+        df = _load_preds(pred_files[name]).set_index(ID_COL)
+        if set(df.index) != set(ref.index):
+            raise ValueError(f"{name} and {reference} do not cover the same players")
+        df = df.loc[ref.index]
+        if not np.array_equal(df["y_true"].to_numpy(), ref["y_true"].to_numpy()):
+            raise ValueError(f"{name} and {reference} have different labels")
+        for subset, rnd in SUBSETS.items():
+            if rnd is None:
+                mask = np.ones(len(ref), bool)
+            else:
+                mask = (ref["round"] == rnd).to_numpy()
+            y = ref["y_true"].to_numpy()[mask].astype(int)
+            p1 = df["y_prob"].to_numpy()[mask]
+            p2 = ref["y_prob"].to_numpy()[mask]
+            auc1, auc2, z, dp = delong_test(y, p1, p2)
+            b, c, _, mp = mcnemar_test(y, p1, p2, threshold)
+            rows.append({"model": name, "reference": reference, "subset": subset,
+                         "n": int(mask.sum()), "auc_model": auc1, "auc_reference": auc2,
+                         "delong_z": z, "delong_p": dp, "mcnemar_b": b, "mcnemar_c": c,
+                         "mcnemar_p": mp})
+    return pd.DataFrame(rows)
